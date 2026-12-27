@@ -1,6 +1,10 @@
-import React, { Dispatch, SetStateAction } from 'react';
+import React, { SetStateAction } from 'react';
 
-export type UseQueryParameterReturn = [string, Dispatch<SetStateAction<string>>];
+type SetQueryParameter = (
+  value: SetStateAction<string>,
+  options?: { history?: 'replace' | 'push' }
+) => void;
+export type UseQueryParameterReturn = [string, SetQueryParameter];
 export type Mode = 'simple' | 'required' | 'suppress';
 export type UseQueryParameter = (
   name:string,
@@ -19,65 +23,58 @@ export type UseQueryParameter = (
  *   not present at any time In 'simple' mode, the query parameter will neither be added nor
  *   removed unless its value changes 'suppress' is the default as this keeps your URL clean while
  *   using `useQueryParameter` for large forms
- * @return {string, Dispatch<SetStateAction<string>>} = the returned values adhere to the
- *   React.setState api
+ * @return The value and a setter. Pass { history: 'push' } as the setter's second
+ *   argument to add an entry to browser history for a single update.
  */
 const useQueryParameter : UseQueryParameter = (name, defaultValue = '', mode = 'suppress') => {
   const [queryParameterValue, setState] = React.useState(defaultValue);
-  const previousParameterValueRef = React.useRef('');
+  const previousParameterValueRef = React.useRef(defaultValue);
 
   React.useEffect(() => {
+    const syncFromUrl = () => {
+      const url = new URL(window.location.href);
+      const val = url.searchParams.get(name);
+
+      // Normalize the current entry without adding history during navigation.
+      if (val === null && mode === 'required') {
+        url.searchParams.set(name, defaultValue);
+        window.history.replaceState(window.history.state, '', url);
+      } else if (val === defaultValue && mode === 'suppress') {
+        url.searchParams.delete(name);
+        window.history.replaceState(window.history.state, '', url);
+      }
+
+      previousParameterValueRef.current = val ?? defaultValue;
+      setState(previousParameterValueRef.current);
+    };
+
+    syncFromUrl();
+    window.addEventListener('popstate', syncFromUrl);
+    return () => window.removeEventListener('popstate', syncFromUrl);
+  }, [name, defaultValue, mode]);
+
+  const setQueryParameter = React.useCallback<SetQueryParameter>((nextVal, options) => {
+    const value = typeof nextVal === 'function' ? nextVal(previousParameterValueRef.current) : nextVal;
+    const param = mode === 'suppress' && value === defaultValue ? null : value;
     const url = new URL(window.location.href);
-    const urlSearch = url.searchParams;
 
-    // in required mode, if the name is not in the url, put it in there
-    if (!urlSearch.has(name) && mode === 'required') {
-      urlSearch.set(name, defaultValue);
-      window.history.replaceState(null, '', url);
-    }
-
-    // if the url and the state disagree, take the url value
-    const val = urlSearch.get(name);
-    const normalizedVal = val === null ? '' : val;
-    if (normalizedVal !== queryParameterValue) {
-      // Preserve the state in the case that the stored value === the default value
-      // the query value is null, and we are in 'suppress' mode
-      // I.E. if the page is loading with nothing in the url, the default value stands
-      if (mode === 'required' || queryParameterValue !== defaultValue || val != null) {
-        setState(normalizedVal);
+    if (param !== url.searchParams.get(name)) {
+      if (param === null) {
+        url.searchParams.delete(name);
+      } else {
+        url.searchParams.set(name, param);
+      }
+      if (options?.history === 'push') {
+        window.history.pushState(window.history.state, '', url);
+      } else {
+        window.history.replaceState(window.history.state, '', url);
       }
     }
 
-    // in suppress module if the value is ever default, remove it
-    if (normalizedVal === defaultValue && mode === 'suppress' && val !== null) {
-      urlSearch.delete(name);
-      window.history.replaceState(null, '', url);
-    }
-
-    previousParameterValueRef.current = queryParameterValue;
-  }, [name, queryParameterValue, previousParameterValueRef]);
-
-  const setQueryParameter = React.useCallback((nextVal:SetStateAction<string>) => {
-    // Handle the setState api
-    let normalizedNextVal = '';
-    if (typeof nextVal === 'function') {
-      normalizedNextVal = nextVal(previousParameterValueRef.current);
-    } else {
-      normalizedNextVal = nextVal;
-    }
-
-    // if the passed value is different, set the url, then the state to cause minimal re-renders
-    const url = new URL(window.location.href);
-    const urlSearch = url.searchParams;
-    const val = urlSearch.get(name);
-    if (normalizedNextVal !== val) {
-      urlSearch.set(name, normalizedNextVal);
-      window.history.replaceState(null, '', url);
-      setState(normalizedNextVal);
-    }
-
-    return normalizedNextVal;
-  }, [previousParameterValueRef, setState]);
+    previousParameterValueRef.current = value;
+    setState(value);
+    return value;
+  }, [name, defaultValue, mode]);
 
   return [queryParameterValue, setQueryParameter];
 };
