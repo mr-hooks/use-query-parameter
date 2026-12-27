@@ -52,11 +52,16 @@ By default, the hook is in `suppress` mode, which means it removed the query par
 ### API
 
 ```typescript jsx
+type SetQueryParameter = (
+  value: SetStateAction<string>,
+  options?: { history?: 'replace' | 'push' }
+) => void;
+
 type UseQueryParameter = (
   name:string,
   defaultValue?:string,
   mode?:'simple' | 'required' | 'suppress'
-) => [string, Dispatch<SetStateAction<string>>];
+) => [string, SetQueryParameter];
 ```
 
 #### param: name {string} 
@@ -91,7 +96,16 @@ In simple mode, the url parameter will never be removed from the url, and will o
 
 This mode can 'leave behind' lots of query strings in your url, therefore, despite it being the simplest mode, it's not recommended.
 
-#### return: {[string, React.Dispatch<React.SetStateAction<string>>]}
-The return type might look a little complex, but its really just the same return value as `React.useState`
+#### return: {[string, SetQueryParameter]}
+Like [React's useState](https://react.dev/reference/react/useState), the hook returns a value and a setter that accepts either a new value or an updater function.
 
-Check out the [React Docs on useState](https://react.dev/reference/react/useState) for more information.
+By default, the setter replaces the current history entry. To let users go back to a previous tab or filter, pass `{ history: 'push' }` for that update.
+
+```tsx
+const [tab, setTab] = useQueryParameter('tab', 'overview');
+
+// Clicking this button adds an entry only when the URL changes.
+<button onClick={() => setTab('reviews', { history: 'push' })}>Reviews</button>
+```
+
+Back and Forward restore the value from the URL, falling back to the default when the parameter is absent. Subsequent calls without options still use `replace`.
